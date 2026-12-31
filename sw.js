@@ -1,4 +1,4 @@
-const CACHE = 'regcampo-4.17.64';
+const CACHE = 'regcampo-4.17.367';
 const SHELL = [
   '/',
   '/index.html',
@@ -9,7 +9,6 @@ const SHELL = [
   '/icons/icon-maskable-512.png'
 ];
 
-// Escuchar mensaje para forzar actualización desde la app
 self.addEventListener('message', (e) => {
   if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
@@ -31,7 +30,6 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
 
-  // Supabase Storage (fotos): si falla la red, devolver error silencioso
   if (url.hostname.includes('supabase.co') && url.pathname.includes('/storage/')) {
     e.respondWith(
       fetch(e.request).catch(() => new Response('', { status: 503 }))
@@ -39,12 +37,11 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Supabase REST API: siempre intentar red primero, sin cachear
   if (url.hostname.includes('supabase.co')) {
     e.respondWith(
-      fetch(e.request).catch(() => new Response(JSON.stringify([]), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
+      fetch(e.request).catch(() => new Response(JSON.stringify({ error: 'offline', message: 'Sin conexión a Supabase' }), {
+        status: 503,   // 503 = "Service Unavailable" — indica claramente que la petición FALLÓ,
+        headers: { 'Content-Type': 'application/json' }  // en vez de simular una respuesta vacía exitosa (200)
       }))
     );
     return;
@@ -52,7 +49,22 @@ self.addEventListener('fetch', (e) => {
 
   if (e.request.method !== 'GET') return;
 
-  // App shell y recursos estáticos: cache-first con actualización en background
+  const isHTML = url.pathname === '/' || url.pathname === '/index.html' || url.pathname.endsWith('.html');
+  if (isHTML) {
+    e.respondWith(
+      fetch(e.request)
+        .then((networkResp) => {
+          if (networkResp && networkResp.status === 200) {
+            const clone = networkResp.clone();
+            caches.open(CACHE).then((cache) => cache.put(e.request, clone));
+          }
+          return networkResp;
+        })
+        .catch(() => caches.match(e.request).then(c => c || caches.match('/index.html')))
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(e.request).then((cached) => {
       const fetchPromise = fetch(e.request)
@@ -64,7 +76,6 @@ self.addEventListener('fetch', (e) => {
           return networkResp;
         })
         .catch(() => cached || caches.match('/index.html'));
-      // Si hay cache devuélvela inmediatamente; actualiza en background
       return cached || fetchPromise;
     })
   );
